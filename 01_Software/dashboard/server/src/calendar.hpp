@@ -10,7 +10,11 @@
 // The links are secret (whoever has one sees the calendar), so they live only in config.json.
 #pragma once
 
+#include <chrono>
+#include <condition_variable>
 #include <ctime>
+#include <memory>
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <thread>
@@ -40,7 +44,26 @@ class CalendarProvider {
 public:
   CalendarProvider(Hub &hub, std::vector<CalendarSettings> calendars);
 
+  enum class Refresh { ok, failed, timeout };
+
+  /**
+   * Reads all calendars now (the refresh button on the calendar page) and waits until that
+   * read is done, at most `timeout`. failed: at least one calendar could not be read; its
+   * last events stay.
+   */
+  Refresh refresh(std::chrono::seconds timeout);
+
+  /** Between the HTTP threads and the provider's loop. */
+  struct Sync {
+    std::mutex mutex;
+    std::condition_variable_any cv;
+    bool poked = false;
+    std::uint64_t rounds = 0; // finished reads
+    bool last_ok = true;
+  };
+
 private:
+  std::shared_ptr<Sync> sync_ = std::make_shared<Sync>();
   std::jthread thread_;
 };
 

@@ -3,6 +3,7 @@
 <script lang="ts">
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import {
     addDays,
     calView,
@@ -19,7 +20,7 @@
   import PageFrame from '../components/PageFrame.svelte';
   import Segmented from '../components/Segmented.svelte';
   import { longDate } from '../format';
-  import { dash } from '../state.svelte';
+  import { dash, refreshCalendars } from '../state.svelte';
 
   const MODES: { value: CalendarMode; label: string }[] = [
     { value: 'day', label: 'Dzień' },
@@ -46,6 +47,16 @@
       ? `${first.getDate()}–${dayMonthFmt.format(last)}`
       : `${dayMonthFmt.format(first)} – ${dayMonthFmt.format(last)}`;
   });
+
+  // The refresh button: spins while the server reads the calendars, red for a while when one
+  // of them could not be read (its last events stay).
+  let refresh = $state<'idle' | 'busy' | 'failed'>('idle');
+  async function runRefresh(): Promise<void> {
+    refresh = 'busy';
+    const ok = await refreshCalendars();
+    refresh = ok ? 'idle' : 'failed';
+    if (!ok) setTimeout(() => refresh === 'failed' && (refresh = 'idle'), 4000);
+  }
 </script>
 
 <PageFrame title="Kalendarz" subtitle={period}>
@@ -56,6 +67,16 @@
       <button aria-label="Dalej" onclick={() => step(1)}><ChevronRight size={22} /></button>
     </div>
     <Segmented options={MODES} value={calView.mode} onchange={setMode} />
+    <button
+      class="refresh"
+      class:busy={refresh === 'busy'}
+      class:failed={refresh === 'failed'}
+      aria-label="Odśwież kalendarze"
+      disabled={refresh === 'busy'}
+      onclick={runRefresh}
+    >
+      <RefreshCw size={20} strokeWidth={2.2} />
+    </button>
   {/snippet}
 
   <div class="layout">
@@ -109,6 +130,39 @@
     font-size: 15px;
     font-weight: 600;
     color: var(--red);
+  }
+
+  .refresh {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    background: var(--fill-strong);
+    color: var(--text);
+    transition: color 0.2s ease;
+  }
+
+  .refresh:active {
+    transform: scale(0.94);
+  }
+
+  .refresh :global(svg) {
+    will-change: transform;
+  }
+
+  .refresh.busy :global(svg) {
+    animation: spin 0.9s linear infinite;
+  }
+
+  .refresh.failed {
+    color: var(--red);
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   .nav button:active {

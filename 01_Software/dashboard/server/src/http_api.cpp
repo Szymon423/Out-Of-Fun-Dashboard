@@ -39,7 +39,7 @@ struct HttpServer::Impl {
 };
 
 HttpServer::HttpServer(Hub &hub, Lights &lights, Display &display, SettingsStore &settings, Spotify *spotify,
-                       const std::filesystem::path &web_dir, const std::filesystem::path &photos_dir)
+                       CalendarProvider *calendars, const std::filesystem::path &web_dir, const std::filesystem::path &photos_dir)
     : impl_(std::make_unique<Impl>()) {
   auto &server = impl_->server;
   auto *impl = impl_.get();
@@ -119,6 +119,20 @@ HttpServer::HttpServer(Hub &hub, Lights &lights, Display &display, SettingsStore
     case Lights::Result::bad_request:
       send_error(res, 400, error);
       break;
+    }
+  });
+
+  // The refresh button on the calendar page: answers once the calendars have been read.
+  server.Post("/api/calendars/refresh", [calendars](const httplib::Request &, httplib::Response &res) {
+    if (!calendars) return send_error(res, 503, "no calendars are configured");
+    switch (calendars->refresh(std::chrono::seconds(45))) {
+    case CalendarProvider::Refresh::ok:
+      res.status = 204;
+      return;
+    case CalendarProvider::Refresh::failed:
+      return send_error(res, 502, "a calendar could not be read; its last events stay");
+    case CalendarProvider::Refresh::timeout:
+      return send_error(res, 504, "the calendars took too long");
     }
   });
 

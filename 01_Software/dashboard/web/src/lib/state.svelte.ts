@@ -48,6 +48,21 @@ export function settings(): Settings {
   return dash.settings ?? DEFAULT_SETTINGS;
 }
 
+/** Reads the calendars again now; resolves once they are read (the events arrive over SSE).
+ *  False when a calendar could not be read or the server did not answer. */
+export async function refreshCalendars(): Promise<boolean> {
+  if (connection.mode === 'mock') {
+    await new Promise((r) => setTimeout(r, 900));
+    return true;
+  }
+  try {
+    const res = await fetch('/api/calendars/refresh', { method: 'POST' });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 /** Changes settings: shown at once, kept by the server. */
 export function saveSettings(change: Partial<Settings>): void {
   dash.settings = { ...settings(), ...change };

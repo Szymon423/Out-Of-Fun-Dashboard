@@ -123,15 +123,16 @@ std::pair<std::time_t, std::time_t> window() {
   return {std::mktime(&from), std::mktime(&to)};
 }
 
-bool sleep_for(std::stop_token stop, std::chrono::seconds duration) {
-  std::mutex mutex;
-  std::condition_variable_any cv;
-  std::unique_lock lock(mutex);
-  cv.wait_for(lock, stop, duration, [] { return false; });
+/** Sleeps until the next read, or until refresh() pokes; false when stopping. */
+bool sleep_for(std::stop_token stop, std::chrono::seconds duration, CalendarProvider::Sync &sync) {
+  std::unique_lock lock(sync.mutex);
+  sync.cv.wait_for(lock, stop, duration, [&] { return sync.poked; });
+  sync.poked = false;
   return !stop.stop_requested();
 }
 
-void run(std::stop_token stop, Hub &hub, const std::vector<CalendarSettings> &calendars) {
+void run(std::stop_token stop, Hub &hub, const std::vector<CalendarSettings> &calendars,
+         CalendarProvider::Sync &sync) {
   json sources = json::array();
   for (const auto &c : calendars) sources.push_back({{"id", c.id}, {"name", c.name}, {"color", c.color}});
   hub.publish("calendars", sources);
@@ -174,6 +175,12 @@ void run(std::stop_token stop, Hub &hub, const std::vector<CalendarSettings> &ca
     }
     std::sort(events.begin(), events.end(), [](const json &a, const json &b) { return a["start"] < b["start"]; });
     if (!events.empty() || all_ok) hub.publish("events", events);
+    {
+      const std::lock_guard lock(sync.mutex);
+      ++sync.rounds;
+      sync.last_ok = all_ok;
+    }
+    sync.cv.notify_all();
 
     std::chrono::seconds next = kRefresh;
     if (!all_ok) {
@@ -182,7 +189,7 @@ void run(std::stop_token stop, Hub &hub, const std::vector<CalendarSettings> &ca
     } else {
       retry = kFirstRetry;
     }
-    if (!sleep_for(stop, next)) return;
+    if (!sleep_for(stop, next, sync)) return;
   }
 }
 
@@ -254,6 +261,22 @@ json ics_events(const std::string &ics, const CalendarSettings &source, std::tim
 }
 
 CalendarProvider::CalendarProvider(Hub &hub, std::vector<CalendarSettings> calendars)
-    : thread_([&hub, calendars = std::move(calendars)](std::stop_token stop) { run(stop, hub, calendars); }) {}
+    : thread_([&hub, sync = sync_, calendars = std::move(calendars)](std::stop_token stop) {
+        run(stop, hub, calendars, *sync);
+      }) {}
+
+CalendarProvider::Refresh CalendarProvider::refresh(std::chrono::seconds timeout) {
+  std::unique_lock lock(sync_->mutex);
+  const std::uint64_t before = sync_->rounds;
+  sync_->poked = true;
+  sync_->cv.notify_all();
+  // Done once the loop has taken the poke (it clears it before reading) and finished a read.
+  // A read already running when the button was pressed ends with the poke still set, so it
+  // does not count: the loop goes again at once.
+  const bool done =
+      sync_->cv.wait_for(lock, timeout, [&] { return !sync_->poked && sync_->rounds > before; });
+  if (!done) return Refresh::timeout;
+  return sync_->last_ok ? Refresh::ok : Refresh::failed;
+}
 
 } // namespace dash

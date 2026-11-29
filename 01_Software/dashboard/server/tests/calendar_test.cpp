@@ -2,6 +2,7 @@
 // the shape Outlook publishes: a Windows time zone name defined by its own VTIMEZONE, a
 // weekly series across the switch to summer time, a dropped date, a moved and a cancelled
 // meeting of the series, an all-day event, and an event outside the window.
+#include <chrono>
 #include <string>
 
 #include "calendar.hpp"
@@ -146,5 +147,17 @@ int main() {
     threw = true;
   }
   CHECK(threw);
+
+  // The refresh button: refresh() answers once the calendars have been read again, with the
+  // outcome of that read; pressed twice in a row it reads twice. Shown on a link that cannot
+  // be fetched (no network in tests): it has to say "failed", soon, not time out.
+  {
+    dash::Hub hub;
+    dash::CalendarProvider provider(hub, {{"b", "B", "#00f", "http://127.0.0.1:9/dashboard.ics"}});
+    const auto before = std::chrono::steady_clock::now();
+    CHECK(provider.refresh(std::chrono::seconds(10)) == dash::CalendarProvider::Refresh::failed);
+    CHECK(provider.refresh(std::chrono::seconds(10)) == dash::CalendarProvider::Refresh::failed);
+    CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(8));
+  }
   return 0;
 }

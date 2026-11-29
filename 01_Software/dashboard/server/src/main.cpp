@@ -150,7 +150,8 @@ int main(int argc, char **argv) {
     log_info("printer: no printer in {}/config.json", options.data.string());
   }
 
-  HttpServer http(hub, lights, display, settings, spotify ? &*spotify : nullptr, options.web, photos_dir);
+  HttpServer http(hub, lights, display, settings, spotify ? &*spotify : nullptr, calendars ? &*calendars : nullptr,
+                  options.web, photos_dir);
   if (!http.bind(options.host, options.port)) {
     log_error("cannot listen on {}:{}: {}", options.host, options.port, std::strerror(errno));
     return 1;
